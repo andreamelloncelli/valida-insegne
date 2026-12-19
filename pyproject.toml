@@ -1,6 +1,6 @@
 [project]
 name = "silverc"
-version = "0.1.0"
+version = "0.2.0"
 description = "Validatore di insegne FAI per piloti di alianti a partire da file IGC"
 readme = "README.md"
 requires-python = ">=3.11"

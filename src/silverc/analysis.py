@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import math
 import statistics
 import time
+from bisect import bisect_left
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
@@ -137,16 +139,103 @@ def detect_landing(fixes: list[Fix], moving: list[bool] | None = None) -> Point:
     return Point(last, fixes[last])
 
 
+def _release_by_tow_signals(
+    fixes: list[Fix], takeoff: Point, limit_index: int, use_gnss: bool
+) -> Point | None:
+    """Sgancio riconosciuto dai segnali del traino, prima di `limit_index`.
+
+    Il distacco dal traino puo' lasciare un calo di quota di pochi metri. Lo si
+    riconosce dall'insieme di: traino in salita, calo di velocita' sul suolo,
+    inizio della virata e un piccolo calo di quota. La virata e la salita si
+    ripetono all'ingresso in termica: per questo la ricerca si ferma al punto
+    trovato dalla regola del calo di quota e non copre tutto il volo.
+    """
+    n = len(fixes)
+    times = [f.time.timestamp() for f in fixes]
+    alts = [altitude(f, use_gnss) for f in fixes]
+
+    def index_at(seconds: float) -> int:
+        return min(max(bisect_left(times, seconds), 0), n - 1)
+
+    def speed_kmh(i: int) -> float:
+        a, b = index_at(times[i] - 3), index_at(times[i] + 3)
+        if b <= a:
+            return 0.0
+        return fast_distance_m(fixes[a], fixes[b]) / (times[b] - times[a]) * 3.6
+
+    def heading_deg(i: int) -> float:
+        a, b = index_at(times[i] - 2), index_at(times[i] + 2)
+        d_lat = fixes[b].lat - fixes[a].lat
+        d_lon = (fixes[b].lon - fixes[a].lon) * math.cos(math.radians(fixes[i].lat))
+        return math.degrees(math.atan2(d_lon, d_lat))
+
+    def mean_speed(start_s: float, end_s: float) -> float:
+        first, last = index_at(start_s), index_at(end_s)
+        values = [speed_kmh(k) for k in range(first, max(last, first) + 1)]
+        return sum(values) / len(values)
+
+    def turned_deg(i: int) -> float:
+        total, prev = 0.0, heading_deg(i)
+        last = index_at(times[i] + PARAMS.release_signal_turn_window_s)
+        for k in range(i + 1, last + 1):
+            current = heading_deg(k)
+            total += abs((current - prev + 540.0) % 360.0 - 180.0)
+            prev = current
+        return total
+
+    takeoff_alt = alts[takeoff.index]
+    if takeoff_alt is None:
+        return None
+    start = takeoff.fix.time.timestamp() + PARAMS.release_signal_min_tow_s
+    for i in range(index_at(start), min(limit_index, n - 1)):
+        alt = alts[i]
+        before = alts[index_at(times[i] - 20)]
+        if alt is None or before is None:
+            continue
+        if alt - takeoff_alt < PARAMS.min_tow_climb_m:
+            continue
+        if (alt - before) / 20.0 < PARAMS.release_signal_min_climb_ms:
+            continue
+        tow_speed = mean_speed(times[i] - 25, times[i] - 3)
+        if tow_speed < PARAMS.release_signal_min_speed_kmh:
+            continue
+        if tow_speed - mean_speed(times[i] + 5, times[i] + 20) < PARAMS.release_signal_speed_drop_kmh:
+            continue
+        if turned_deg(i) < PARAMS.release_signal_turn_deg:
+            continue
+        window_end = index_at(times[i] + PARAMS.release_signal_dip_window_s)
+        lows = [a for a in alts[i : window_end + 1] if a is not None]
+        if not lows or alt - min(lows) < PARAMS.release_signal_dip_m:
+            continue
+        around = range(
+            index_at(times[i] - PARAMS.release_signal_refine_s),
+            index_at(times[i] + PARAMS.release_signal_refine_s) + 1,
+        )
+        best = max((k for k in around if alts[k] is not None), key=lambda k: alts[k])
+        logger.debug(
+            "Sgancio dai segnali del traino: t=%s, quota=%dm, velocita' %.0f km/h",
+            fixes[best].time.strftime("%H:%M:%S"),
+            alts[best],
+            tow_speed,
+        )
+        return Point(best, fixes[best])
+    return None
+
+
 def detect_release(fixes: list[Fix], takeoff: Point, use_gnss: bool) -> tuple[Point, str, float]:
     """Euristica di sgancio: fine della salita continua iniziale.
 
     Cerca il primo massimo di quota dopo il decollo seguito, entro una breve
-    finestra, da una discesa significativa. Funziona sul traino aereo e sul
-    verricello; non distingue un decollo autonomo a motore.
+    finestra, da una discesa significativa. Prima di quel punto cerca un
+    distacco riconoscibile dai segnali del traino (calo di velocita', virata,
+    piccolo calo di quota), che la sola soglia di quota non vede quando il
+    calo e' piccolo. Funziona sul traino aereo e sul verricello; non
+    distingue un decollo autonomo a motore.
     """
     peak_alt: int | None = None
     peak_point: Point | None = None
     takeoff_alt = altitude(takeoff.fix, use_gnss)
+    drop_point: Point | None = None
     for i in range(takeoff.index, len(fixes)):
         alt = altitude(fixes[i], use_gnss)
         if alt is None:
@@ -156,17 +245,26 @@ def detect_release(fixes: list[Fix], takeoff: Point, use_gnss: bool) -> tuple[Po
             continue
         if peak_point is None or peak_alt - alt < PARAMS.release_drop_m:
             continue
-        climb = peak_alt - (takeoff_alt if takeoff_alt is not None else peak_alt)
-        confidence = "alta" if climb >= PARAMS.min_tow_climb_m else "bassa"
-        logger.debug(
-            "Sgancio euristico: t=%s, quota=%dm, salita al traino=%dm, confidenza=%s",
-            peak_point.time.strftime("%H:%M:%S"),
-            peak_alt,
-            climb,
-            confidence,
-        )
-        return peak_point, confidence, float(climb)
-    return takeoff, "nulla", 0.0
+        drop_point = peak_point
+        break
+    limit = drop_point.index if drop_point is not None else len(fixes) - 1
+    signalled = _release_by_tow_signals(fixes, takeoff, limit, use_gnss)
+    chosen = signalled if signalled is not None else drop_point
+    if chosen is None:
+        return takeoff, "nulla", 0.0
+    chosen_alt = altitude(chosen.fix, use_gnss)
+    climb = (chosen_alt if chosen_alt is not None else 0) - (takeoff_alt if takeoff_alt is not None else 0)
+    if takeoff_alt is None or chosen_alt is None:
+        climb = 0
+    confidence = "alta" if climb >= PARAMS.min_tow_climb_m else "bassa"
+    logger.debug(
+        "Sgancio euristico: t=%s, quota=%sm, salita al traino=%dm, confidenza=%s",
+        chosen.time.strftime("%H:%M:%S"),
+        chosen_alt,
+        climb,
+        confidence,
+    )
+    return chosen, confidence, float(climb)
 
 
 def find_farthest_point(fixes: list[Fix], origin: Fix, start_index: int, end_index: int) -> Point:

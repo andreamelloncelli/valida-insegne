@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 
+from silverc import __version__
 from silverc.analysis import analyse, parse_release_time
 from silverc.calibration import CalibrationError, load_calibration
 from silverc.documentation import RecorderKind
@@ -32,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="silverc",
         description="Valida un file IGC rispetto ai requisiti delle insegne FAI.",
     )
+    parser.add_argument("--version", action="version", version=f"silverc {__version__}")
     parser.add_argument("igc_file", help="percorso del file IGC da analizzare")
     parser.add_argument(
         "--badge",

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import streamlit as st
 
+from silverc._versione_ui import mostra_versione
+
 st.set_page_config(page_title="Criteri di valutazione", page_icon="📋")
 st.title("Criteri di valutazione")
+mostra_versione()
 
 st.info(
     "Le soglie qui riportate provengono da fonti secondarie e vanno "

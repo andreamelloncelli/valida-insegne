@@ -93,6 +93,25 @@ class AnalysisParams:
     # Salita al traino minima perche' l'euristica sia considerata affidabile.
     min_tow_climb_m: float = 150.0
 
+    # Sgancio per segnali del traino: il distacco puo' produrre un calo di quota
+    # di pochi metri, sotto `release_drop_m`. Si riconosce allora dal calo di
+    # velocita' sul suolo e dall'inizio della virata. Tutte le soglie sono non
+    # regolamentari e tarate su voli reali con traino aereo.
+    # Tempo minimo dal decollo e salita minima (m/s) negli istanti precedenti.
+    release_signal_min_tow_s: int = 90
+    release_signal_min_climb_ms: float = 1.0
+    # Velocita' minima del traino e calo minimo dopo il distacco (km/h).
+    release_signal_min_speed_kmh: float = 90.0
+    release_signal_speed_drop_kmh: float = 25.0
+    # Rotazione minima della rotta (gradi) entro `release_signal_turn_window_s`.
+    release_signal_turn_deg: float = 80.0
+    release_signal_turn_window_s: int = 15
+    # Calo di quota minimo (m) entro `release_signal_dip_window_s` dal distacco.
+    release_signal_dip_m: float = 10.0
+    release_signal_dip_window_s: int = 30
+    # Il massimo di quota si cerca entro questi secondi dal distacco rilevato.
+    release_signal_refine_s: int = 8
+
     # ENL e MOP (0-999) oltre i quali il motore e' considerato acceso. Soglie
     # non regolamentari: il criterio vero e' nel documento di approvazione del
     # registratore, che l'OO consulta (§2.4.7).

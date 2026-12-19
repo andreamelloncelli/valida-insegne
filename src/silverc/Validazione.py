@@ -11,6 +11,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from silverc._versione_ui import mostra_versione
 from silverc.analysis import analyse, parse_release_time
 from silverc.calibration import CalibrationError, parse_calibration
 from silverc.documentation import RecorderKind
@@ -29,6 +30,7 @@ _MARKS = {
 st.set_page_config(page_title="Validatore insegne FAI", page_icon="🪂")
 st.title("Validatore insegne FAI da file IGC")
 st.caption("Il file caricato non viene salvato: resta in memoria/temporanea solo per l'analisi.")
+mostra_versione()
 
 badge = st.selectbox("Insegna da verificare", options=sorted(BADGES), index=sorted(BADGES).index("argento"))
 _RECORDER_OPTIONS = {
