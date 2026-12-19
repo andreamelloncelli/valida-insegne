@@ -2,6 +2,11 @@
 
 Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/). Versionamento semantico.
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+- L'etichetta con il numero di versione spariva quando si apriva la barra laterale, perche' finiva sotto di essa. Ora resta visibile sopra la barra, in basso a sinistra.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
